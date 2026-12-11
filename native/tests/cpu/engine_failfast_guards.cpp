@@ -1,4 +1,5 @@
 #include "check.h"
+#include "controlnet_synth.h"
 #include "core/os.h"
 #include "core/safetensors.h"
 #include "engine/options.h"
@@ -82,6 +83,15 @@ void test_validate_matrix(const engine::Family& fam, const TempDir& tmp) {
                                                                "dwd_pixel_refiner.blocks.0.norm1.weight"});
   const std::string miss_png = (tmp.dir / "missing.png").string();
   const std::string miss_st = (tmp.dir / "missing.safetensors").string();
+  const std::string cn = "controlnet=" +
+                         test_controlnet::write_net(
+                             tmp.dir, "union.safetensors",
+                             test_controlnet::FakeNet{.blocks = 1,
+                                                      .metadata = {{"minimax_h3_fun_controlnet", "adaln_basis"},
+                                                                   {"control_blocks_places", "[0]"}}})
+                             .string();
+  const std::string cn_media = "control=" + touch(tmp.dir / "depth.mp4");
+  const std::string bad_cn = "controlnet=" + write_st(tmp.dir / "not_cn.safetensors", {"blocks.0.attn.out_proj.weight"});
 
   struct Case {
     const char* name;
@@ -104,6 +114,18 @@ void test_validate_matrix(const engine::Family& fam, const TempDir& tmp) {
       {"facefix + pins", {canvas, mask, "facefix=on", "pins=0"}, "--facefix"},
       {"dwd missing tensors", {bad_dwd}, "dwd"},
       {"dwd 0 blocks", {noblk_dwd}, "dwd"},
+      {"missing controlnet", {"controlnet=" + miss_st, cn_media}, "ControlNet"},
+      {"controlnet not a ControlNet", {bad_cn, cn_media}, "missing control_proj_in.weight"},
+      {"controlnet without control", {cn}, "--control"},
+      {"control without controlnet", {cn_media}, "--controlnet"},
+      {"missing control", {cn, "control=" + miss_png}, "control"},
+      {"controlnet start after end", {cn + ":1.0:0.8:0.2", cn_media}, "start <= end"},
+      {"controlnet + step-cache", {cn, cn_media, "step-cache=tea"}, "--step-cache"},
+      {"controlnet + window-frames", {cn, cn_media, "window-frames=49"}, "--window-frames"},
+      {"controlnet + ref-cache", {cn, cn_media, "ref-cache=on"}, "--ref-cache"},
+      {"controlnet + reuse", {cn, cn_media, "reuse-blocks=10"}, "--reuse"},
+      {"controlnet + canvas", {cn, cn_media, canvas}, "--canvas"},
+      {"valid controlnet", {cn + ":1.5:0:0.75", cn_media}, ""},
       {"valid full inpaint+dwd", {canvas, mask, "denoise=0.6", ref_mask, refmod, good_dwd}, ""},
       {"valid facefix", {canvas, mask, "facefix=on", "denoise=0.5"}, ""},
   };
